@@ -39,8 +39,8 @@ public static class ServiceCollectionsExtension
     /// <param name="signalR">True to allow credentials for SignalR scenarios.</param>
     public static void AddDefaultCorsPolicy(this IServiceCollection services, IConfiguration configuration, bool signalR = false)
     {
-        var originsRaw = configuration.GetValue<string?>("CorsPolicy:Origins");
-        var methodsRaw = configuration.GetValue<string?>("CorsPolicy:Methods");
+        var originsRaw = configuration["CorsPolicy:Origins"];
+        var methodsRaw = configuration["CorsPolicy:Methods"];
 
         string[]? originArray = originsRaw?.SplitTrimmedNonEmpty(';');
         string[]? methodArray = methodsRaw?.SplitTrimmedNonEmpty(',');
