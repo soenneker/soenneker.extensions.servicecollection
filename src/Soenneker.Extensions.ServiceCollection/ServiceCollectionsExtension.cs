@@ -113,7 +113,7 @@ public static class ServiceCollectionsExtension
             o.HeaderConverter = static headerValue =>
             {
                 if (headerValue.IsNullOrWhiteSpace())
-                    return null!;
+                    return null;
 
                 // Exact-ish max decoded length:
                 // (len/4)*3 minus padding (0..2). Handles typical "=" / "==" endings.
@@ -124,14 +124,14 @@ public static class ServiceCollectionsExtension
 
                 int maxDecoded = len / 4 * 3 - padding;
                 if (maxDecoded <= 0)
-                    return null!;
+                    return null;
 
                 byte[] rented = ArrayPool<byte>.Shared.Rent(maxDecoded);
 
                 try
                 {
                     if (!Convert.TryFromBase64String(headerValue, rented, out int written) || written <= 0)
-                        return null!;
+                        return null;
 
                     return X509CertificateLoader.LoadCertificate(rented.AsSpan(0, written));
                 }
