@@ -1,7 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
 using Asp.Versioning;
-using Microsoft.AspNetCore.Cors.Infrastructure;
-using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Soenneker.Extensions.String;
@@ -18,7 +16,6 @@ namespace Soenneker.Extensions.ServiceCollection;
 public static class ServiceCollectionsExtension
 {
     private const string _defaultArrClientCertHeader = "X-ARR-ClientCert";
-    private static readonly string[] _wildcard = ["*"];
     private const string _apiVersionHeaderName = "api-version";
 
     /// <summary>
@@ -45,57 +42,46 @@ public static class ServiceCollectionsExtension
         var originsRaw = configuration["CorsPolicy:Origins"];
         var methodsRaw = configuration["CorsPolicy:Methods"];
 
-        if (!signalR && originsRaw == "*" && methodsRaw == "*")
-        {
-            services.AddCors(static options => options.AddDefaultPolicy(static policy =>
-                policy.AllowAnyOrigin().AllowAnyMethod().AllowAnyHeader()));
-            return;
-        }
-
-        RegisterCors(services, originsRaw, methodsRaw, signalR);
-    }
-
-    private static void RegisterCors(IServiceCollection services, string? originsRaw, string? methodsRaw, bool signalR)
-    {
-        string[]? originArray = originsRaw == "*" ? _wildcard : originsRaw?.SplitTrimmedNonEmpty(';');
-        string[]? methodArray = methodsRaw == "*" ? _wildcard : methodsRaw?.SplitTrimmedNonEmpty(',');
+        string[]? originArray = originsRaw?.SplitTrimmedNonEmpty(';');
+        string[]? methodArray = methodsRaw?.SplitTrimmedNonEmpty(',');
 
         services.AddCors(options =>
         {
-            var builder = new CorsPolicyBuilder();
-            bool hasOrigins = originArray is { Length: > 0 };
-            bool hasMethods = methodArray is { Length: > 0 };
-
-            if (!hasOrigins)
-                throw new InvalidOperationException("CorsPolicy:Origins must contain at least one origin.");
-
-            if (!hasMethods)
-                throw new InvalidOperationException("CorsPolicy:Methods must contain at least one method.");
-
-            bool allowAnyOrigin = originArray!.Length == 1 && originArray[0] == "*";
-            bool allowAnyMethod = methodArray!.Length == 1 && methodArray[0] == "*";
-
-            if (signalR)
+            options.AddDefaultPolicy(builder =>
             {
-                // SignalR + credentials requires explicit origins (no AllowAnyOrigin).
-                if (allowAnyOrigin)
-                    throw new InvalidOperationException("CorsPolicy:Origins cannot be '*' when signalR=true because credentials require explicit origins.");
+                bool hasOrigins = originArray is { Length: > 0 };
+                bool hasMethods = methodArray is { Length: > 0 };
 
-                builder.WithOrigins(originArray)
-                       .AllowCredentials();
-            }
-            else if (allowAnyOrigin)
-                builder.AllowAnyOrigin();
-            else
-                builder.WithOrigins(originArray);
+                if (!hasOrigins)
+                    throw new InvalidOperationException("CorsPolicy:Origins must contain at least one origin.");
 
-            if (allowAnyMethod)
-                builder.AllowAnyMethod();
-            else
-                builder.WithMethods(methodArray);
+                if (!hasMethods)
+                    throw new InvalidOperationException("CorsPolicy:Methods must contain at least one method.");
 
-            builder.AllowAnyHeader();
-            options.AddDefaultPolicy(builder.Build());
+                bool allowAnyOrigin = originArray!.Length == 1 && originArray[0] == "*";
+                bool allowAnyMethod = methodArray!.Length == 1 && methodArray[0] == "*";
+
+                if (signalR)
+                {
+                    // SignalR + credentials requires explicit origins (no AllowAnyOrigin).
+                    if (allowAnyOrigin)
+                        throw new InvalidOperationException("CorsPolicy:Origins cannot be '*' when signalR=true because credentials require explicit origins.");
+
+                    builder.WithOrigins(originArray)
+                           .AllowCredentials();
+                }
+                else if (allowAnyOrigin)
+                    builder.AllowAnyOrigin();
+                else
+                    builder.WithOrigins(originArray);
+
+                if (allowAnyMethod)
+                    builder.AllowAnyMethod();
+                else
+                    builder.WithMethods(methodArray);
+
+                builder.AllowAnyHeader();
+            });
         });
     }
 
@@ -120,47 +106,40 @@ public static class ServiceCollectionsExtension
     /// <returns>Adds certificate forwarding that reads a base64-encoded DER cert from a header (default: "X-ARR-ClientCert").</returns>
     public static IServiceCollection AddArrClientCertForwarding(this IServiceCollection services, string headerName = _defaultArrClientCertHeader)
     {
-        if (headerName == _defaultArrClientCertHeader)
-            return services.AddCertificateForwarding(static options => ConfigureForwarding(options, _defaultArrClientCertHeader));
-
-        return AddCustomHeader(services, headerName);
-    }
-
-    private static IServiceCollection AddCustomHeader(IServiceCollection services, string headerName) =>
-        services.AddCertificateForwarding(options => ConfigureForwarding(options, headerName));
-
-    private static void ConfigureForwarding(CertificateForwardingOptions options, string headerName)
-    {
-        options.CertificateHeader = headerName;
-        options.HeaderConverter = static headerValue =>
+        return services.AddCertificateForwarding(o =>
         {
-            if (headerValue.IsNullOrWhiteSpace())
-                return null;
+            o.CertificateHeader = headerName;
 
-            // Exact-ish max decoded length:
-            // (len/4)*3 minus padding (0..2). Handles typical "=" / "==" endings.
-            int len = headerValue.Length;
-            int padding = len != 0 && headerValue[len - 1] == '='
-                ? len > 1 && headerValue[len - 2] == '=' ? 2 : 1
-                : 0;
-
-            int maxDecoded = len / 4 * 3 - padding;
-            if (maxDecoded <= 0)
-                return null;
-
-            byte[] rented = ArrayPool<byte>.Shared.Rent(maxDecoded);
-
-            try
+            o.HeaderConverter = static headerValue =>
             {
-                if (!Convert.TryFromBase64String(headerValue, rented, out int written) || written <= 0)
+                if (headerValue.IsNullOrWhiteSpace())
                     return null;
 
-                return X509CertificateLoader.LoadCertificate(rented.AsSpan(0, written));
-            }
-            finally
-            {
-                ArrayPool<byte>.Shared.Return(rented);
-            }
-        };
+                // Exact-ish max decoded length:
+                // (len/4)*3 minus padding (0..2). Handles typical "=" / "==" endings.
+                int len = headerValue.Length;
+                int padding = len != 0 && headerValue[len - 1] == '='
+                    ? len > 1 && headerValue[len - 2] == '=' ? 2 : 1
+                    : 0;
+
+                int maxDecoded = len / 4 * 3 - padding;
+                if (maxDecoded <= 0)
+                    return null;
+
+                byte[] rented = ArrayPool<byte>.Shared.Rent(maxDecoded);
+
+                try
+                {
+                    if (!Convert.TryFromBase64String(headerValue, rented, out int written) || written <= 0)
+                        return null;
+
+                    return X509CertificateLoader.LoadCertificate(rented.AsSpan(0, written));
+                }
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(rented);
+                }
+            };
+        });
     }
 }
